@@ -27,6 +27,24 @@ ENV/
 htmlcov/
 .cache/
 
+# Node / Next.js
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/build/
+node_modules/
+.next/
+*.tsbuildinfo
+
+# Environment/secrets
+.env
+.env.local
+.env.*.local
+*.env
+!backend/.env.example
+!frontend/.env.example
+!.env.example
+
 # Build artifacts
 build/
 dist/
@@ -36,11 +54,6 @@ dist/
 # IDE/editor files
 .vscode/
 .idea/
-
-# Environment/secrets
-.env
-.env.local
-*.env
 
 # Test utilities
 test_api_config.py
