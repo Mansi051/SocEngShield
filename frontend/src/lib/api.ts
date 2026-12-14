@@ -1,4 +1,4 @@
-import type { AnalysisResponse } from "@/types/analysis";
+import type { AnalysisResponse, HealthResponse } from "@/types/analysis";
 
 function getApiBaseUrl(): string {
   const raw = process.env.NEXT_PUBLIC_API_URL?.trim();
@@ -16,10 +16,34 @@ export interface AnalyzeOptions {
   timeoutMs?: number;
 }
 
+export interface AnalyzeResultWithMeta {
+  data: AnalysisResponse;
+  latencyMs: number;
+}
+
+export async function fetchHealth(timeoutMs = 5000): Promise<HealthResponse> {
+  const baseUrl = getApiBaseUrl();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const response = await fetch(`${baseUrl}/health`, {
+      method: "GET",
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`Health check failed (${response.status})`);
+    }
+    return (await response.json()) as HealthResponse;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function analyzeMessage(
   text: string,
   options: AnalyzeOptions = {}
-): Promise<AnalysisResponse> {
+): Promise<AnalyzeResultWithMeta> {
   const baseUrl = getApiBaseUrl();
   const {
     onSlowResponse,
@@ -32,6 +56,8 @@ export async function analyzeMessage(
   const slowTimerId = onSlowResponse
     ? setTimeout(() => onSlowResponse(), slowThresholdMs)
     : undefined;
+
+  const startedAt = performance.now();
 
   try {
     const response = await fetch(`${baseUrl}/analyze`, {
@@ -60,7 +86,9 @@ export async function analyzeMessage(
       throw new Error(detail);
     }
 
-    return (await response.json()) as AnalysisResponse;
+    const data = (await response.json()) as AnalysisResponse;
+    const latencyMs = Math.round(performance.now() - startedAt);
+    return { data, latencyMs };
   } catch (err) {
     if (err instanceof Error && err.name === "AbortError") {
       throw new Error(
