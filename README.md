@@ -30,16 +30,8 @@ A production-style split-architecture application that detects social engineerin
                                                                   +-----------------------------------------+
 ```
 
-### Why the Architecture Is Split (Vercel + Render Free Tier Docker)
 
-Originally this project was a monolithic Streamlit app (`dashboard/app.py`). Splitting it into a **Next.js frontend on Vercel** and a **FastAPI Docker backend on Render Free Tier** fits free hosting limits cleanly:
 
-1. **Vercel bundle limits:** Vercel Serverless Functions have a 250 MB unzipped bundle limit. Even after replacing PyTorch (`986.9 MB`) with `fastembed` + ONNX Runtime (`219.9 MB` `site-packages`, including `pytest`/`pip`), adding the `86.9 MB` ONNX model weights and `3.04 MB` pattern embeddings puts the full backend at `~310 MB`—above Vercel's 250 MB limit.
-2. **Long-lived container vs. cold serverless invocations:** In a Render Docker container, the `all-MiniLM-L6-v2` ONNX weights and precomputed 2,072-pattern `.npz` embeddings are baked into the image at build time and loaded **once** during FastAPI `lifespan` startup (`~212.9 MB` RSS at startup, `~224.0 MB` RSS after 20 varied requests—well within Render's 512 MB free tier).
-
-> **Fallback Demo:** The original Streamlit dashboard (`dashboard/app.py`) is preserved untouched so you can still run `streamlit run dashboard/app.py` locally or on Streamlit Cloud.
-
----
 
 ## Tech Stack
 
@@ -178,21 +170,6 @@ Measured across `TEST_SAMPLES` (`172` samples: `84` attacks, `88` benign) and `V
 
 > **Local Docker Verification Note:** Docker Desktop's Linux Engine daemon (`//./pipe/dockerDesktopLinuxEngine`) was not running on this machine, so Linux container RSS could not be measured locally. After deploying to Render Free Tier (512 MB RAM), verify your live Linux container memory in **Render Dashboard → your web service → Metrics → Memory** (confirming it sits safely below 512 MB).
 
----
-
-
-
----
-
-## Known Limitations & Honest Failure Cases
-
-- **False positives on certain benign notifications:** In the `evaluate.py --full` run, 7/88 test benign messages and 3/20 validation benign messages were flagged as threats (for example: `"Your dentist appointment is confirmed for Thursday 2 PM."`, `"Password changed successfully. If you didn't make this change, contact support."`, and `"Your appointment is confirmed for Tuesday at 2 PM. Reply YES to confirm."`). Overlap between generic SMS spam patterns (`spam.csv`) and confirmation phrasing causes elevated RAG similarity scores.
-- **Bare domains without URL scheme:** `extract_urls` matches `http://`, `https://`, and `www.`, so scheme-less domains like `fb-security.cc` in `"Facebook alert: Someone logged in from new device. Secure at fb-security.cc"` are not extracted as URLs (one of the 2 test-set false negatives).
-- **Non-Latin scripts:** Multilingual support relies on keyword mappings in `security_logic/multilingual_map.py` and an English-centric embedding model (`all-MiniLM-L6-v2`). Pure non-Latin attacks without mapped keywords can be missed (e.g. the Russian validation sample scored 9.0%, giving 7/8 = 87.5% multilingual recall).
-- **Text-only heuristic inspection:** The backend does not perform live DNS lookups, WHOIS checks, or remote URL detonation by default, keeping analysis fast and privacy-preserving.
-- **In-memory rate limiting:** The built-in rate limiter (`SlidingWindowRateLimiter`) stores counters per process in memory; if you scale horizontally across multiple workers/replicas, move rate limiting to Redis or an API gateway.
-
----
 
 ## License & Responsible Use
 
