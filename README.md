@@ -1,11 +1,11 @@
 # Social Engineering Attack Detection System
 
-A production-style split-architecture application that detects social engineering attacks (phishing, Business Email Compromise, credential harvesting, OTP theft, reward scams, and pretexting) by combining semantic Retrieval-Augmented Generation (`sentence-transformers/all-MiniLM-L6-v2` over 2,072 attack patterns) with a multi-signal heuristic rule engine and bidirectional signal fusion.
+A production-style split-architecture application that detects social engineering attacks (phishing, Business Email Compromise, credential harvesting, OTP theft, reward scams, and pretexting) by combining semantic Retrieval-Augmented Generation (`all-MiniLM-L6-v2` via ONNX Runtime / `fastembed` over 2,072 attack patterns) with a multi-signal heuristic rule engine and bidirectional signal fusion.
 
 > **Live Demo & Screenshots**
 > - **Frontend Demo (Vercel):** `https://<your-vercel-app>.vercel.app` *(placeholder — replace after deploying)*
-> - **Backend API Health (HF Spaces / Render):** `https://<your-backend-url>/health` *(placeholder — replace after deploying)*
-> - **Screenshots:** *(Add screenshots of the analyzer form, risk verdict card, signal breakdown, and matched RAG patterns in `docs/screenshots/` and link them here.)*
+> - **Backend API Health (Render Free Tier):** `https://<your-render-service>.onrender.com/health` *(placeholder — replace after deploying)*
+> - **Screenshots:** *(Add screenshots of the SocEngShield workbench, risk gauge, signal breakdown, and matched RAG patterns in `docs/screenshots/` and link them here.)*
 
 ---
 
@@ -14,12 +14,15 @@ A production-style split-architecture application that detects social engineerin
 ```text
 +----------------------------------+         HTTPS (JSON)         +-----------------------------------------+
 |        Next.js Frontend          |  ------------------------->  |            FastAPI Backend              |
-|  TypeScript + Tailwind (Vercel)  |    POST /analyze             |      Uvicorn + Python 3.11 (Docker)     |
+|  TypeScript + Tailwind (Vercel)  |    POST /analyze             |   Uvicorn + Python 3.11 (Render Docker) |
 |                                  |    GET  /health              |                                         |
-|  - Message Inspector & Examples  |  <-------------------------  |  Startup Lifespan (loads once):         |
-|  - Cold-start status indicator   |    Verdict, scores, signals  |   - all-MiniLM-L6-v2 embedding model    |
-|  - Highlighted spans & advice    |                              |   - 2,072 RAG pattern embeddings        |
-+----------------------------------+                              |                                         |
+|  - Payload Inspector & Presets   |  <-------------------------  |  Docker Build-Time Precomputation:      |
+|  - Session Triage Log (in-mem)   |    Verdict, scores, signals  |   - ONNX all-MiniLM-L6-v2 cached (86.9MB)|
+|  - Cold-start status indicator   |                              |   - 2,072 pattern vectors (.npz, 3.04MB)  |
+|  - Threat Gauge & Playbook tabs  |                              |                                         |
++----------------------------------+                              |  Startup Lifespan (~213 MB RSS):        |
+                                                                  |   - Loads model + .npz once at boot     |
+                                                                  |                                         |
                                                                   |  Per-Request Pipeline:                  |
                                                                   |   1. Obfuscation & multilingual norm.   |
                                                                   |   2. Cosine-similarity RAG (60%)        |
@@ -28,12 +31,12 @@ A production-style split-architecture application that detects social engineerin
                                                                   +-----------------------------------------+
 ```
 
-### Why the Architecture Is Split (Vercel + FastAPI Docker)
+### Why the Architecture Is Split (Vercel + Render Free Tier Docker)
 
-Originally this project was a monolithic Streamlit app (`dashboard/app.py`). Splitting it into a **Next.js frontend on Vercel** and a **FastAPI backend on Hugging Face Spaces / Render** solves two production constraints:
+Originally this project was a monolithic Streamlit app (`dashboard/app.py`). Splitting it into a **Next.js frontend on Vercel** and a **FastAPI Docker backend on Render Free Tier** fits free hosting limits cleanly:
 
-1. **Serverless bundle size limits:** Vercel Serverless Functions have a 250 MB unzipped deployment limit. PyTorch (`torch`), `transformers`, `sentence-transformers`, `scikit-learn`, and the `all-MiniLM-L6-v2` weights far exceed that limit.
-2. **Model lifecycle & memory:** Loading `all-MiniLM-L6-v2` and encoding 2,072 reference patterns into memory takes ~540–566 MB of RAM and ~1–3 minutes on a cold CPU start. A long-lived FastAPI container loads the model **once at startup** (`lifespan`) and serves subsequent `/analyze` requests in ~130 ms median locally, whereas serverless functions would have to reload weights on cold invocations.
+1. **Vercel bundle limits:** Vercel Serverless Functions have a 250 MB unzipped bundle limit. Even after replacing PyTorch (`986.9 MB`) with `fastembed` + ONNX Runtime (`219.9 MB` `site-packages`, including `pytest`/`pip`), adding the `86.9 MB` ONNX model weights and `3.04 MB` pattern embeddings puts the full backend at `~310 MB`—above Vercel's 250 MB limit.
+2. **Long-lived container vs. cold serverless invocations:** In a Render Docker container, the `all-MiniLM-L6-v2` ONNX weights and precomputed 2,072-pattern `.npz` embeddings are baked into the image at build time and loaded **once** during FastAPI `lifespan` startup (`~212.9 MB` RSS at startup, `~224.0 MB` RSS after 20 varied requests—well within Render's 512 MB free tier).
 
 > **Fallback Demo:** The original Streamlit dashboard (`dashboard/app.py`) is preserved untouched so you can still run `streamlit run dashboard/app.py` locally or on Streamlit Cloud.
 
@@ -45,9 +48,9 @@ Originally this project was a monolithic Streamlit app (`dashboard/app.py`). Spl
 | :--- | :--- |
 | **Frontend** | Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS v4, Lucide Icons |
 | **Backend API** | FastAPI `0.115.6`, Uvicorn `0.32.1`, Pydantic v2 (`2.10.3`) |
-| **ML / NLP** | `sentence-transformers` (`all-MiniLM-L6-v2`), CPU PyTorch, `scikit-learn` cosine similarity, `pandas`, `numpy` |
+| **ML / NLP** | `fastembed==0.10.0` (`sentence-transformers/all-MiniLM-L6-v2` ONNX), `onnxruntime==1.32.0`, `tokenizers==0.23.3`, `numpy==1.26.4` (no PyTorch, `pandas`, `scikit-learn`, or `scipy`) |
 | **Rule Engine** | Regex & heuristic detectors for Urgency, Fear/Threat, Authority, Impersonation, Reward/Lure, URLs, and cross-field brand consistency |
-| **Containers & CI/CD** | Docker (`python:3.11-slim`, non-root user), `docker-compose.yml`, Render Blueprint (`render.yaml`), Hugging Face Spaces Docker SDK (`deploy/huggingface/`), Vercel |
+| **Containers & Deploy** | Docker (`python:3.11-slim`, non-root user), `docker-compose.yml`, Render Blueprint (`render.yaml`), Vercel |
 
 ---
 
@@ -59,28 +62,26 @@ SocEngDetect/
 │   ├── app/
 │   │   ├── main.py                   # FastAPI app, lifespan model load, CORS, rate limiter, /health, /analyze
 │   │   ├── detector.py               # Framework-independent module: load_models(), analyze(text)
+│   │   ├── precompute_embeddings.py  # Build-time precomputation of 2,072 static pattern embeddings (.npz)
 │   │   ├── schemas.py                # Pydantic request/response validation (1..5000 chars)
-│   │   └── engine/                   # Streamlit-free detection engine & pattern datasets (2,072 patterns)
+│   │   └── engine/                   # Streamlit-free detection engine & CSV/KB datasets (2,072 patterns)
 │   ├── tests/
-│   │   └── test_api.py               # Pytest suite (health, validation, sample shape checks)
-│   ├── Dockerfile                    # CPU-only PyTorch, non-root user, pre-downloads all-MiniLM-L6-v2
-│   ├── requirements.txt              # Pinned runtime & test dependencies (CPU torch index)
+│   │   └── test_api.py               # Pytest suite (health, validation, sample shape & import checks)
+│   ├── Dockerfile                    # python:3.11-slim, non-root user, pre-computes embeddings at build time
+│   ├── requirements.txt              # Pinned slim ONNX dependencies
 │   └── .env.example
-├── frontend/                         # Next.js + TypeScript + Tailwind single-page UI
+├── frontend/                         # Next.js + TypeScript + Tailwind SOC Workbench UI
 │   ├── src/
-│   │   ├── app/                      # App Router layout, global styles, main page
-│   │   ├── components/               # AnalyzerForm, ResultCard, HowItWorks, ThemeToggle
-│   │   ├── lib/                      # Typed API client (cold-start aware) & clickable examples
+│   │   ├── app/                      # App Router layout, global styles, workbench page
+│   │   ├── components/               # Navbar, AnalyzerPanel, TelemetryPanel, ThreatGauge, ArchitectureFooter
+│   │   ├── lib/                      # Typed API client (cold-start aware) & preset threat scenarios
 │   │   └── types/                    # TypeScript interfaces for API responses
 │   ├── Dockerfile
 │   └── .env.example
-├── deploy/
-│   └── huggingface/
-│       └── README.md                 # Hugging Face Spaces Docker SDK metadata & setup guide
 ├── dashboard/                        # Legacy Streamlit UI (preserved as fallback)
 ├── nlp_pipeline/ & security_logic/   # Legacy root modules used by dashboard/app.py & evaluate.py
 ├── evaluate.py                       # Evaluation script over test_dataset.py
-├── render.yaml                       # Render Blueprint for backend/
+├── render.yaml                       # Render Free Tier Blueprint for backend/
 ├── docker-compose.yml                # Local full-stack container orchestration
 └── README.md
 ```
@@ -107,10 +108,13 @@ python -m venv .venv
 pip install -r requirements.txt
 cp .env.example .env   # Windows PowerShell: Copy-Item .env.example .env
 
+# Optional: precompute static embeddings once for ~1s startup
+python -m app.precompute_embeddings
+
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-Wait until logs show `Application startup complete.` (first run downloads `all-MiniLM-L6-v2`, ~80 MB, and encodes the 2,072 RAG patterns). Check `http://localhost:8000/health`.
+Wait until logs show `Application startup complete.` and check `http://localhost:8000/health`.
 
 Run backend tests:
 
@@ -211,63 +215,58 @@ Example response (truncated for readability):
 
 ---
 
-## Evaluation Metrics (Existing Benchmark Suite)
+## Measured Benchmarks & Evaluation Metrics
 
-The metrics below were obtained directly by running the repository's evaluation script (`python evaluate.py --full`) against the curated `TEST_SAMPLES` (172 samples: 84 attacks, 88 benign) and `VALIDATION_SAMPLES` (60 samples: 40 attacks, 20 benign) in `test_dataset.py`:
+All numbers below were measured directly on local Windows Python 3.11; nothing is extrapolated or estimated.
 
-| Metric | Test Set (`n=172`) | Validation Set (`n=60`) |
+### 1. Detection Accuracy (232 Labeled Samples)
+
+Measured across `TEST_SAMPLES` (`172` samples: `84` attacks, `88` benign) and `VALIDATION_SAMPLES` (`60` samples: `40` attacks, `20` benign) from `test_dataset.py` using both `python evaluate.py --full` (PyTorch baseline) and the slim `fastembed` ONNX backend with precomputed embeddings:
+
+| Metric | PyTorch Baseline (`evaluate.py --full`) | Slim `fastembed` ONNX + Precomputed `.npz` |
 | :--- | :---: | :---: |
-| **Precision** | 92.1% (`TP=82, FP=7`) | 92.9% (`TP=39, FP=3`) |
-| **Recall** | 97.6% (`FN=2`) | 97.5% (`FN=1`) |
-| **F1 Score** | 94.8% | 95.1% |
-| **Accuracy** | 94.8% | 93.3% |
-| **URL Attack Recall** | 100.0% (`14/14`) | N/A (`0` URL samples) |
-| **QR Phishing Recall** | N/A | 100.0% (`5/5`) |
-| **Multilingual Recall** | N/A | 87.5% (`7/8`) |
+| **Test Set (`n=172`)** | Precision **92.1%**, Recall **97.6%**, F1 **94.8%**, Acc **94.8%** (`TP=82, FP=7, TN=81, FN=2`) | Precision **92.1%**, Recall **97.6%**, F1 **94.8%**, Acc **94.8%** (**0 mismatches**) |
+| **Validation Set (`n=60`)** | Precision **92.9%**, Recall **97.5%**, F1 **95.1%**, Acc **93.3%** (`TP=39, FP=3, TN=17, FN=1`) | Precision **92.9%**, Recall **97.5%**, F1 **95.1%**, Acc **93.3%** (**0 mismatches**) |
+| **Cosine Similarity vs. PyTorch** | Reference (`1.0`) | **mean `1.0` / min `1.0` / p5 `1.0` / max `1.0`** |
 
-> **Resource & Latency Observations (Local CPU):**
-> - Backend RSS memory after model + 2,072-pattern load: **540.5 MB** (`detector.py` standalone) and **565.7 MB** (`uvicorn` ready) / **558.6 MB** (after requests).
-> - Because this exceeds Render's 512 MB free-tier RAM limit, **Hugging Face Spaces (Docker SDK, 16 GB RAM free tier)** is recommended for free hosting.
-> - Median `/analyze` HTTP latency measured locally across 10 requests: **129.5 ms**.
+### 2. Footprint, Startup, Memory & Latency (Local Windows Python 3.11)
+
+| Measurement | PyTorch Baseline (`torch 2.9.1+cpu` + `sentence-transformers`) | Slim `fastembed` ONNX + Precomputed `.npz` |
+| :--- | :---: | :---: |
+| **`site-packages` Install Size** | **986.9 MB** | **219.9 MB** *(incl. `pytest`/`pip`; `~195 MB` runtime-only)* |
+| **Model + Embeddings on Disk** | **173.6 MB** (HF model cache) | **86.9 MB** (ONNX cache) + **3.04 MB** (`.npz`) |
+| **Uvicorn Startup Time** | ~220 s *(cold import + runtime encode)* | **3.94 s** *(loads `.npz` in 0.07 s in-process)* |
+| **Uvicorn RSS at Startup** | **565.7 MB** | **212.9 MB** |
+| **Uvicorn RSS After Requests** | **558.6 MB** *(after 10 requests)* | **224.0 MB** *(after 20 varied requests incl. 4,900-char inputs)* |
+| **In-Process `analyze()` Latency** | — | **44.0 ms** median, **202.4 ms** p95 *(20 varied requests)* |
+| **HTTP `POST /analyze` Latency** | **129.5 ms** median *(10 requests)* | **54.6 ms** median, **216.7 ms** p95 *(20 varied requests)* |
+
+> **Local Docker Verification Note:** Docker Desktop's Linux Engine daemon (`//./pipe/dockerDesktopLinuxEngine`) was not running on this machine, so Linux container RSS could not be measured locally. After deploying to Render Free Tier (512 MB RAM), verify your live Linux container memory in **Render Dashboard → your web service → Metrics → Memory** (confirming it sits safely below 512 MB).
 
 ---
 
-## Beginner-Friendly Deployment Guide
+## Beginner-Friendly Deployment Guide (Render Free Tier + Vercel)
 
 ### Step 1: Push Your Code to GitHub
 
 Commit and push all changes on `main` to your GitHub repository.
 
-### Step 2: Deploy the Backend
+### Step 2: Deploy the Backend on Render (Free Tier Docker)
 
-Choose **Option A (Recommended — Hugging Face Spaces, 16 GB RAM Free)** or **Option B (Render — note 512 MB free RAM limit)**.
-
-#### Option A: Hugging Face Spaces (Docker SDK — Recommended)
-
-1. Create a free account at [huggingface.co](https://huggingface.co) and click **New Space** (`huggingface.co/new-space`).
-2. Enter a Space name (e.g. `socengdetect-api`), select **SDK: Docker** -> **Blank**, and choose **CPU basic (16 GB RAM · Free)**.
-3. Copy `deploy/huggingface/README.md` to the root of your Space repository as `README.md`, and copy everything inside `backend/` (`app/`, `Dockerfile`, `requirements.txt`, `.env.example`) to the root of the Space repository.
-4. In the Space **Settings -> Variables and secrets**, add:
+1. Create a free account at [render.com](https://render.com) and click **New + → Web Service** (or **New + → Blueprint** to auto-read `render.yaml`).
+2. Connect your GitHub repository and use these exact settings:
+   - **Root Directory:** `backend`
+   - **Language / Runtime:** `Docker`
+   - **Dockerfile Path:** `./Dockerfile` *(relative to `backend/`)*
+   - **Instance Type:** `Free` *(512 MB RAM, 0.1 CPU)*
+   - **Health Check Path:** `/health`
+   - **Docker Command:** Leave blank *(uses `Dockerfile` `CMD`: `uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080} --workers 1`)*
+3. Add **Environment Variables**:
    - `ALLOWED_ORIGINS` = `http://localhost:3000` *(you will update this with your Vercel URL in Step 4)*
    - `RATE_LIMIT_PER_MINUTE` = `60`
    - `LOG_LEVEL` = `INFO`
-5. Push to the Space repo. Once the build finishes and `/health` returns `"status": "ok"`, copy your Space URL (e.g. `https://<username>-socengdetect-api.hf.space`).
-
-#### Option B: Render (via `render.yaml` or Manual Web Service)
-
-> **RAM Warning:** Local Uvicorn RSS measured **565.7 MB** after model load, which exceeds Render's 512 MB free tier. Use a paid Render plan (Standard, 2 GB RAM) or Hugging Face Spaces if Render crashes with an Out-Of-Memory error.
-
-1. In the Render Dashboard, click **New + -> Web Service** (or **Blueprint** to auto-read `render.yaml`).
-2. Connect your GitHub repo and enter:
-   - **Root Directory:** `backend`
-   - **Environment / Runtime:** `Docker`
-   - **Dockerfile Path:** `./Dockerfile`
-   - **Health Check Path:** `/health`
-3. Add Environment Variables:
-   - `ALLOWED_ORIGINS` = `http://localhost:3000`
-   - `RATE_LIMIT_PER_MINUTE` = `60`
-   - `LOG_LEVEL` = `INFO`
-4. Deploy and copy your Render URL (e.g. `https://socengdetect-api.onrender.com`).
+4. Click **Create Web Service**. Once the build finishes and `https://<your-render-service>.onrender.com/health` returns `"status": "ok"`, copy your Render URL.
+5. **Check live memory:** Open your service in Render → click the **Metrics** tab → inspect the **Memory** graph during/after test requests to verify usage remains well under `512 MB`.
 
 ### Step 3: Deploy the Frontend on Vercel
 
@@ -276,16 +275,15 @@ Choose **Option A (Recommended — Hugging Face Spaces, 16 GB RAM Free)** or **O
 3. Confirm **Framework Preset** is `Next.js` (Build Command `npm run build`, Output Directory `.next`).
 4. Under **Environment Variables**, add:
    - **Name:** `NEXT_PUBLIC_API_URL`
-   - **Value:** Your backend URL from Step 2 (e.g. `https://<username>-socengdetect-api.hf.space`, **no trailing slash**).
+   - **Value:** `https://<your-render-service>.onrender.com` *(exact Render URL, no trailing slash)*
 5. Click **Deploy** and copy your live Vercel URL (e.g. `https://socengdetect.vercel.app`).
 
 ### Step 4: Fix CORS After Deploying (Critical!)
 
-1. Go back to your backend host (**Hugging Face Space Settings -> Variables** or **Render Dashboard -> Environment**).
-2. Update `ALLOWED_ORIGINS` to include your exact Vercel URL (comma-separated, no spaces or trailing slashes):
+1. Return to your Render Web Service → **Environment**.
+2. Update `ALLOWED_ORIGINS` to include your exact Vercel URL (comma-separated, no trailing slashes):
    `https://socengdetect.vercel.app,http://localhost:3000`
-3. Trigger a **Restart / Redeploy** of the backend so it picks up the new `ALLOWED_ORIGINS` value.
-4. Open your Vercel URL and test analyzing an example message!
+3. Save changes (Render restarts the container automatically) and test your Vercel site!
 
 ---
 

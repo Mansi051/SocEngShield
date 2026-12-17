@@ -1,3 +1,4 @@
+# Render Blueprint for Social Engineering Attack Detection Backend (Free Tier Docker, 512 MB RAM)
 services:
   - type: web
     name: socengdetect-api

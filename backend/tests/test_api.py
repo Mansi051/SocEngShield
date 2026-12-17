@@ -16,8 +16,12 @@ def client():
         yield test_client
 
 
-def test_no_streamlit_imported(client):
+def test_no_streamlit_or_heavy_ml_imported(client):
     assert "streamlit" not in sys.modules
+    assert "torch" not in sys.modules
+    assert "sentence_transformers" not in sys.modules
+    assert "pandas" not in sys.modules
+    assert "sklearn" not in sys.modules
 
 
 def test_health_endpoint(client):

@@ -1,16 +1,45 @@
 """
-RAG-based Social Engineering Detection — v6.0.
+RAG-based Social Engineering Detection — v6.0 (ONNX / FastEmbed backend).
 Returns ONLY: rag_confidence (0-100) and voted_category.
 """
 
+import hashlib
 import logging
 import math
+import os
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
 import numpy as np
-from sentence_transformers import SentenceTransformer
-from sklearn.metrics.pairwise import cosine_similarity as _vector_match
-from typing import Dict, List, Tuple
+from fastembed import TextEmbedding
 
 logger = logging.getLogger(__name__)
+
+_DEFAULT_EMBEDDINGS_PATH = (
+    Path(__file__).resolve().parent.parent / "pattern_embeddings.npz"
+)
+
+
+def _vector_match(query_emb: np.ndarray, corpus_emb: np.ndarray) -> np.ndarray:
+    """Compute cosine similarity matrix without scikit-learn/scipy."""
+    q = np.asarray(query_emb, dtype=np.float32)
+    c = np.asarray(corpus_emb, dtype=np.float32)
+    if q.ndim == 1:
+        q = q.reshape(1, -1)
+    q_norm = np.linalg.norm(q, axis=1, keepdims=True)
+    c_norm = np.linalg.norm(c, axis=1, keepdims=True)
+    q_unit = q / np.clip(q_norm, a_min=1e-12, a_max=None)
+    c_unit = c / np.clip(c_norm, a_min=1e-12, a_max=None)
+    return q_unit @ c_unit.T
+
+
+def compute_patterns_hash(texts: List[str]) -> str:
+    """Return a deterministic SHA-256 digest of the ordered pattern texts."""
+    h = hashlib.sha256()
+    for t in texts:
+        h.update(t.encode("utf-8"))
+        h.update(b"\n")
+    return h.hexdigest()
 
 
 class RAGSocialEngineeringDetector:
@@ -46,18 +75,57 @@ class RAGSocialEngineeringDetector:
     ]
 
     def __init__(self, model_name: str = "all-MiniLM-L6-v2"):
-        logger.info("Loading embedding model: %s", model_name)
-        self.model = SentenceTransformer(model_name)
+        fastembed_name = (
+            model_name
+            if "/" in model_name
+            else f"sentence-transformers/{model_name}"
+        )
+        cache_dir = os.getenv("FASTEMBED_CACHE_PATH") or None
+        logger.info("Loading ONNX embedding model via fastembed: %s", fastembed_name)
+        self.embedder = TextEmbedding(model_name=fastembed_name, cache_dir=cache_dir)
         self.patterns: List[str] = []
-        self.embeddings = None
+        self.embeddings: Optional[np.ndarray] = None
         self.metadatas: List[Dict] = []
         logger.info("RAG Detector ready.")
 
-    def add_patterns(self, patterns: List[Dict]):
+    def _encode(self, texts: List[str], batch_size: int = 64) -> np.ndarray:
+        if not texts:
+            return np.zeros((0, 384), dtype=np.float32)
+        vecs = list(self.embedder.embed(texts, batch_size=batch_size))
+        return np.asarray(vecs, dtype=np.float32)
+
+    def add_patterns(
+        self,
+        patterns: List[Dict],
+        embeddings_path: Optional[Path] = _DEFAULT_EMBEDDINGS_PATH,
+    ):
         texts = [p["text"] for p in patterns]
-        self.embeddings = np.array(
-            self.model.encode(texts, convert_to_tensor=False, show_progress_bar=False)
-        )
+        expected_hash = compute_patterns_hash(texts)
+
+        loaded_precomputed = False
+        if embeddings_path is not None and Path(embeddings_path).exists():
+            try:
+                cached = np.load(embeddings_path, allow_pickle=False)
+                cached_hash = str(cached["pattern_sha256"].item())
+                cached_embs = np.asarray(cached["embeddings"], dtype=np.float32)
+                if cached_hash == expected_hash and cached_embs.shape[0] == len(texts):
+                    self.embeddings = cached_embs
+                    loaded_precomputed = True
+                    logger.info(
+                        "Loaded precomputed pattern embeddings (%s) from %s",
+                        cached_embs.shape,
+                        embeddings_path,
+                    )
+                else:
+                    logger.warning(
+                        "Precomputed pattern embeddings hash/shape mismatch; recomputing."
+                    )
+            except Exception as exc:
+                logger.warning("Failed to load precomputed embeddings: %s", exc)
+
+        if not loaded_precomputed:
+            self.embeddings = self._encode(texts)
+
         self.patterns = texts
         self.metadatas = [
             {
@@ -79,7 +147,7 @@ class RAGSocialEngineeringDetector:
             rag_confidence: float 0-100 (probability message is malicious)
             voted_category: str (neighbor-voted category signal)
         """
-        emb = self.model.encode([message], show_progress_bar=False)[0].reshape(1, -1)
+        emb = self._encode([message])
         scores = _vector_match(emb, self.embeddings)[0]
         top_idx = np.argsort(scores)[::-1][:5]
         top_score = float(scores[top_idx[0]]) if top_idx.size else 0.0
@@ -139,7 +207,7 @@ class RAGSocialEngineeringDetector:
         Returns top-k similar knowledge base examples with metadata.
         This is read-only retrieval for explainability and does not affect scoring.
         """
-        emb = self.model.encode([message], show_progress_bar=False)[0].reshape(1, -1)
+        emb = self._encode([message])
         scores = _vector_match(emb, self.embeddings)[0]
         top_idx = np.argsort(scores)[::-1][:k]
 
