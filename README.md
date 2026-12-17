@@ -2,10 +2,9 @@
 
 A production-style split-architecture application that detects social engineering attacks (phishing, Business Email Compromise, credential harvesting, OTP theft, reward scams, and pretexting) by combining semantic Retrieval-Augmented Generation (`all-MiniLM-L6-v2` via ONNX Runtime / `fastembed` over 2,072 attack patterns) with a multi-signal heuristic rule engine and bidirectional signal fusion.
 
-> **Live Demo & Screenshots**
-> - **Frontend Demo (Vercel):** `https://<your-vercel-app>.vercel.app` *(placeholder — replace after deploying)*
-> - **Backend API Health (Render Free Tier):** `https://<your-render-service>.onrender.com/health` *(placeholder — replace after deploying)*
-> - **Screenshots:** *(Add screenshots of the SocEngShield workbench, risk gauge, signal breakdown, and matched RAG patterns in `docs/screenshots/` and link them here.)*
+> **Live Demo**
+> - **Frontend Demo (Vercel):** `https://soc-eng-shield.vercel.app/` 
+> - **Backend API Health (Render Free Tier):** `https://socengshield.onrender.com/health` 
 
 ---
 
@@ -149,71 +148,7 @@ docker compose up --build
 - Frontend: [http://localhost:3000](http://localhost:3000)
 - Backend API: [http://localhost:8000/health](http://localhost:8000/health)
 
-### Option C: Legacy Streamlit Fallback
 
-```bash
-pip install -r requirements.txt
-streamlit run dashboard/app.py
-```
-
----
-
-## API Reference
-
-### `GET /health`
-
-Returns model readiness and loaded pattern count.
-
-```bash
-curl http://localhost:8000/health
-```
-
-Example response:
-
-```json
-{
-  "status": "ok",
-  "models_loaded": true,
-  "model_name": "all-MiniLM-L6-v2",
-  "pattern_count": 2072
-}
-```
-
-### `POST /analyze`
-
-Analyzes a message (`text`: 1–5000 non-whitespace characters). Protected by an in-memory per-IP sliding-window rate limiter (`RATE_LIMIT_PER_MINUTE=60` by default).
-
-```bash
-curl -X POST http://localhost:8000/analyze \
-  -H "Content-Type: application/json" \
-  -d '{"text": "URGENT: Your bank account has been suspended. Verify your password immediately at http://paypa1-verify.xyz"}'
-```
-
-Example response (truncated for readability):
-
-```json
-{
-  "risk_level": "HIGH",
-  "verdict_title": "HIGH THREAT DETECTED",
-  "attack_detected": true,
-  "attack_type": "Credential Harvesting → Phishing Infrastructure",
-  "categories": ["Fear/Threat", "Impersonation"],
-  "rag_confidence": 95.0,
-  "rule_confidence": 100.0,
-  "overall_confidence": 100.0,
-  "confidence_calculation": "Overall Confidence = (0.6 x 95.00) + (0.4 x 100.00)\n= 57.00 + 40.00\n= 97.00%\nURL analysis: 1 link(s), risk=100%\nAfter adjustments: 100.00%",
-  "why_flagged": [
-    "Rule-based indicators detected: urgency terms: urgent, immediately | authority markers: bank | sensitive requests: password",
-    "Pattern features: 1 URL(s) found in the message.",
-    "Pattern features: financial terms present: bank",
-    "RAG similarity: top match is 74.78% similar to known urgency attack patterns."
-  ],
-  "urls": ["http://paypa1-verify.xyz"],
-  "url_score": 100.0
-}
-```
-
----
 
 ## Measured Benchmarks & Evaluation Metrics
 
@@ -245,45 +180,7 @@ Measured across `TEST_SAMPLES` (`172` samples: `84` attacks, `88` benign) and `V
 
 ---
 
-## Beginner-Friendly Deployment Guide (Render Free Tier + Vercel)
 
-### Step 1: Push Your Code to GitHub
-
-Commit and push all changes on `main` to your GitHub repository.
-
-### Step 2: Deploy the Backend on Render (Free Tier Docker)
-
-1. Create a free account at [render.com](https://render.com) and click **New + → Web Service** (or **New + → Blueprint** to auto-read `render.yaml`).
-2. Connect your GitHub repository and use these exact settings:
-   - **Root Directory:** `backend`
-   - **Language / Runtime:** `Docker`
-   - **Dockerfile Path:** `./Dockerfile` *(relative to `backend/`)*
-   - **Instance Type:** `Free` *(512 MB RAM, 0.1 CPU)*
-   - **Health Check Path:** `/health`
-   - **Docker Command:** Leave blank *(uses `Dockerfile` `CMD`: `uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080} --workers 1`)*
-3. Add **Environment Variables**:
-   - `ALLOWED_ORIGINS` = `http://localhost:3000` *(you will update this with your Vercel URL in Step 4)*
-   - `RATE_LIMIT_PER_MINUTE` = `60`
-   - `LOG_LEVEL` = `INFO`
-4. Click **Create Web Service**. Once the build finishes and `https://<your-render-service>.onrender.com/health` returns `"status": "ok"`, copy your Render URL.
-5. **Check live memory:** Open your service in Render → click the **Metrics** tab → inspect the **Memory** graph during/after test requests to verify usage remains well under `512 MB`.
-
-### Step 3: Deploy the Frontend on Vercel
-
-1. Go to [vercel.com/new](https://vercel.com/new) and import your GitHub repository.
-2. Set **Root Directory** to `frontend`.
-3. Confirm **Framework Preset** is `Next.js` (Build Command `npm run build`, Output Directory `.next`).
-4. Under **Environment Variables**, add:
-   - **Name:** `NEXT_PUBLIC_API_URL`
-   - **Value:** `https://<your-render-service>.onrender.com` *(exact Render URL, no trailing slash)*
-5. Click **Deploy** and copy your live Vercel URL (e.g. `https://socengdetect.vercel.app`).
-
-### Step 4: Fix CORS After Deploying (Critical!)
-
-1. Return to your Render Web Service → **Environment**.
-2. Update `ALLOWED_ORIGINS` to include your exact Vercel URL (comma-separated, no trailing slashes):
-   `https://socengdetect.vercel.app,http://localhost:3000`
-3. Save changes (Render restarts the container automatically) and test your Vercel site!
 
 ---
 
